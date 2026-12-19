@@ -114,6 +114,12 @@ export async function kvSadd(key: string, member: string) {
   }, true);
 }
 
+export async function kvSismember(key: string, member: string): Promise<boolean> {
+  assertReady();
+  if (BACKEND === "redis") return Number(await redis<number>(["SISMEMBER", key, member])) === 1;
+  return withFile((s) => (s.sets[key] ?? []).includes(member));
+}
+
 export async function kvSmembers(key: string): Promise<string[]> {
   assertReady();
   if (BACKEND === "redis") return redis<string[]>(["SMEMBERS", key]);

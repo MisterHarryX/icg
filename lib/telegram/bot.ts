@@ -43,6 +43,7 @@ import {
   type TgUpdate,
   type TgUser,
 } from "./api";
+import { USERS_KEY, captchaGate, checkCaptcha, isHuman } from "./captcha";
 import { contactHtml, leadLine } from "./cards";
 import { PROJECTS, projectHost, type Project } from "./projects";
 import { consumeBindCode, getGroup, isManagersChat, setGroup } from "./settings";
@@ -457,9 +458,7 @@ async function formInput(msg: TgMessage, user: TgUser): Promise<boolean> {
 
 // --- Private chat --------------------------------------------------------------------------
 
-async function handleStart(msg: TgMessage, user: TgUser, payload: string) {
-  const chatId = msg.chat.id;
-
+async function handleStart(chatId: number, user: TgUser, payload: string) {
   if (payload === "new") {
     await startForm(chatId, user);
     return;
@@ -490,13 +489,16 @@ async function handleStart(msg: TgMessage, user: TgUser, payload: string) {
 
 async function handlePrivate(msg: TgMessage, user: TgUser) {
   const chatId = msg.chat.id;
-  await kvSadd("icg:tg:users", String(user.id)).catch(() => {});
-
   const command = msg.text ? parseCommand(msg.text, await botUsername()) : null;
+
+  // New people pass the "not a robot" check first; /start's payload is kept for after it.
+  if (!(await isHuman(user.id))) return captchaGate(chatId, user.id, command?.name === "start" ? command.args : null);
+  await kvSadd(USERS_KEY, String(user.id)).catch(() => {});
+
   if (command) {
     switch (command.name) {
       case "start":
-        return handleStart(msg, user, command.args);
+        return handleStart(chatId, user, command.args);
       case "new":
         return startForm(chatId, user);
       case "my":
@@ -649,6 +651,17 @@ async function handleCallback(query: TgCallbackQuery) {
   }
 
   if (message?.chat.type !== "private") return answerCallback(query.id);
+
+  // "Not a robot" check.
+  if (data.startsWith("c:")) {
+    const passed = await checkCaptcha(query);
+    if (passed) await handleStart(chatId, user, passed.payload);
+    return;
+  }
+  if (!(await isHuman(user.id))) {
+    await answerCallback(query.id, "Сначала пройдите проверку");
+    return captchaGate(chatId, user.id, "");
+  }
 
   // Menu screens.
   if (data.startsWith("m:")) {
