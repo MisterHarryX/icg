@@ -46,8 +46,10 @@ export type TgUpdate = {
   my_chat_member?: TgChatMemberUpdated;
 };
 
-export type InlineButton = { text: string; callback_data?: string; url?: string };
-export type ReplyButton = { text: string; request_contact?: boolean };
+/** Button colour (Bot API 9.4; older apps show the plain button): blue, green, red. */
+export type ButtonStyle = "primary" | "success" | "danger";
+export type InlineButton = { text: string; callback_data?: string; url?: string; style?: ButtonStyle };
+export type ReplyButton = { text: string; request_contact?: boolean; style?: ButtonStyle };
 
 export type ReplyMarkup =
   | { inline_keyboard: InlineButton[][] }

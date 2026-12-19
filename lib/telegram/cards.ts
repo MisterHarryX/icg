@@ -107,7 +107,7 @@ export function clientStatusNotice(lead: Lead, studioTelegram: string): { html: 
         lines.push("Мы уже занимаемся вашим проектом и скоро свяжемся с вами.");
       }
       const keyboard: InlineButton[][] = [];
-      if (manager?.username) keyboard.push([{ text: `💬 Написать @${manager.username}`, url: `https://t.me/${manager.username}` }]);
+      if (manager?.username) keyboard.push([{ text: `💬 Написать @${manager.username}`, url: `https://t.me/${manager.username}`, style: "primary" }]);
       keyboard.push([MY_LEADS]);
       return { html: lines.join("\n"), keyboard };
     }

@@ -25,7 +25,7 @@ import {
   leadNumber,
   type LeadService,
 } from "@/lib/leads/types";
-import { SERVER_URL, SITE_URL } from "@/lib/site";
+import { SERVER_URL } from "@/lib/site";
 import {
   answerCallback,
   botUsername,
@@ -36,7 +36,9 @@ import {
   fullName,
   sendMessage,
   sendPhoto,
+  type ButtonStyle,
   type InlineButton,
+  type ReplyButton,
   type ReplyMarkup,
   type TgCallbackQuery,
   type TgMessage,
@@ -45,7 +47,7 @@ import {
 } from "./api";
 import { USERS_KEY, captchaGate, checkCaptcha, isHuman } from "./captcha";
 import { contactHtml, leadLine } from "./cards";
-import { PROJECTS, projectHost, type Project } from "./projects";
+import { PROJECTS, STUDIO_SITE, projectHost, type Project } from "./projects";
 import { consumeBindCode, getGroup, isManagersChat, setGroup } from "./settings";
 
 /**
@@ -54,7 +56,6 @@ import { consumeBindCode, getGroup, isManagersChat, setGroup } from "./settings"
  * their group: every lead arrives as a card with status buttons.
  */
 
-const SITE_HTTPS = SITE_URL.startsWith("https://");
 // The banner is drawn by the server (the static copy of the site has no image endpoint).
 const BANNER_URL = process.env.TELEGRAM_BANNER_URL || (SERVER_URL.startsWith("https://") ? `${SERVER_URL}/ru/opengraph-image` : "");
 
@@ -85,21 +86,20 @@ const clearDraft = (userId: number) => kvDel(draftKey(userId));
 
 // --- Small helpers ------------------------------------------------------------------
 
-const btn = (text: string, data: string): InlineButton => ({ text, callback_data: data });
-const link = (text: string, url: string): InlineButton => ({ text, url });
+const btn = (text: string, data: string, style?: ButtonStyle): InlineButton => ({ text, callback_data: data, ...(style && { style }) });
+const link = (text: string, url: string, style?: ButtonStyle): InlineButton => ({ text, url, ...(style && { style }) });
 const inline = (rows: InlineButton[][]): ReplyMarkup => ({ inline_keyboard: rows });
 
 const BACK = btn("← Меню", "m:home");
 const CANCEL = btn("✕ Отмена", "w:cancel");
 const CANCEL_TEXT = "✕ Отменить заявку";
+/** The main action: blue wherever it appears first on a screen. */
+const NEW_LEAD = btn("📝 Оставить заявку", "m:new", "primary");
+const STUDIO_HOST = projectHost(STUDIO_SITE).replace(/\/ru$/, "");
 
 async function studio() {
   const { settings } = await getOverrides();
   return buildContacts(settings);
-}
-
-function siteUrl(hash = "") {
-  return SITE_HTTPS ? `${SITE_URL}/ru${hash}` : null;
 }
 
 function parseCommand(text: string, username: string | null) {
@@ -116,22 +116,26 @@ function parseCommand(text: string, username: string | null) {
 type Screen = { html: string; keyboard: InlineButton[][]; image?: string; link?: string };
 
 async function homeScreen(user: TgUser): Promise<Screen> {
-  const site = siteUrl();
-  const keyboard: InlineButton[][] = [
-    [btn("📝 Оставить заявку", "m:new")],
-    [btn("💼 Работы", "m:work"), btn("🧭 Как мы работаем", "m:how")],
-    [btn("📋 Мои заявки", "m:my"), btn("💬 Контакты", "m:contact")],
-  ];
-  if (site) keyboard.push([link("🌐 Открыть сайт", site)]);
   return {
     html: [
-      "<b>ICG — сайты для бизнеса</b>",
-      "<i>Проще, чем вы думаете.</i>",
+      "<b>ICG · веб-студия</b>",
+      "<i>Сайты для бизнеса. Проще, чем вы думаете.</i>",
       "",
       `Привет, ${esc(user.first_name)}! 👋`,
-      "Я бот веб-студии ICG. Помогу оставить заявку на сайт за минуту, покажу наши работы и сообщу, когда менеджер возьмёт заявку в работу.",
+      "Помогу оставить заявку на сайт за минуту, покажу наши работы и напишу, когда менеджер возьмёт заявку в работу.",
+      "",
+      [
+        "<blockquote>💡 <b>Придумываем идею</b> — концепт, который цепляет ваших клиентов",
+        "🛠 <b>Делаем до конца</b> — вся техническая часть на нас",
+        "🔑 <b>Отдаём вам</b> — готовый сайт, которым легко управлять</blockquote>",
+      ].join("\n"),
     ].join("\n"),
-    keyboard,
+    keyboard: [
+      [NEW_LEAD],
+      [btn("💼 Наши работы", "m:work"), btn("🧭 Как мы работаем", "m:how")],
+      [btn("📋 Мои заявки", "m:my"), btn("💬 Контакты", "m:contact")],
+      [link("🌐 Сайт студии ICG", STUDIO_SITE)],
+    ],
   };
 }
 
@@ -139,14 +143,18 @@ function workScreen(): Screen {
   return {
     html: [
       "<b>💼 Наши работы</b>",
+      "<i>Свежие сайты, которые мы сделали и запустили.</i>",
       "",
-      "Реальные сайты, которые мы сделали. Нажмите на проект — покажу подробнее и дам ссылку.",
+      PROJECTS.map((project) => `${project.emoji} <b>${esc(project.name)}</b>\n<i>${esc(project.kind)}</i>`).join("\n\n"),
       "",
-      ...PROJECTS.map((project) => `${project.emoji} <b>${esc(project.name)}</b> — ${esc(project.short)}`),
+      "Нажмите на проект — покажу превью, подробности и ссылку.",
+      "",
+      `🌐 Сайт нашей студии: <a href="${STUDIO_SITE}">${esc(STUDIO_HOST)}</a>`,
     ].join("\n"),
     keyboard: [
       ...PROJECTS.map((project) => [btn(`${project.emoji} ${project.name}`, `p:${project.id}`)]),
-      [btn("📝 Хочу такой же сайт", "m:new")],
+      [link("🌐 Сайт студии ICG", STUDIO_SITE)],
+      [btn("📝 Хочу такой же сайт", "m:new", "primary")],
       [BACK],
     ],
   };
@@ -163,14 +171,14 @@ function projectScreen(project: Project): Screen {
       "",
       esc(project.text),
       "",
-      ...project.highlights.map((item) => `• ${esc(item)}`),
+      `<blockquote>${project.highlights.map((item) => `✦ ${esc(item)}`).join("\n")}</blockquote>`,
       "",
       `🔗 <a href="${project.url}">${esc(projectHost(project.url))}</a>`,
     ].join("\n"),
     keyboard: [
-      [link("🌐 Открыть сайт ↗", project.url)],
+      [link("🌐 Открыть сайт ↗", project.url, "primary")],
       [btn("‹", `p:${prev.id}`), btn(`${index + 1} / ${PROJECTS.length}`, "m:work"), btn("›", `p:${next.id}`)],
-      [btn("📝 Хочу такой же", "m:new")],
+      [btn("📝 Хочу такой же", "m:new", "success")],
       [btn("← Все работы", "m:work"), btn("🏠 Меню", "m:home")],
     ],
     image: project.image,
@@ -182,22 +190,23 @@ function howScreen(): Screen {
   return {
     html: [
       "<b>🧭 Как мы работаем</b>",
+      "<i>Четыре шага — и сайт работает.</i>",
       "",
-      "<b>1. Расскажите о бизнесе</b>",
+      "1️⃣ <b>Расскажите о бизнесе</b>",
       "Чем занимаетесь, кто клиенты и что должен делать сайт.",
       "",
-      "<b>2. Предлагаем концепцию</b>",
+      "2️⃣ <b>Предлагаем концепцию</b>",
       "Структура и визуальное направление — согласуем с вами.",
       "",
-      "<b>3. Проектируем и собираем</b>",
+      "3️⃣ <b>Проектируем и собираем</b>",
       "Дизайн, вёрстка и разработка — на нас.",
       "",
-      "<b>4. Запускаем</b>",
+      "4️⃣ <b>Запускаем</b>",
       "Домен, хостинг, SSL, проверка на всех устройствах. Отдаём сайт с админ-панелью.",
       "",
-      "Разбираться в макетах, коде или серверах не нужно.",
+      "<blockquote>Разбираться в макетах, коде или серверах не нужно — всё это берём на себя.</blockquote>",
     ].join("\n"),
-    keyboard: [[btn("📝 Оставить заявку", "m:new")], [BACK]],
+    keyboard: [[NEW_LEAD], [btn("💼 Наши работы", "m:work"), BACK]],
   };
 }
 
@@ -206,13 +215,15 @@ async function contactScreen(): Promise<Screen> {
   return {
     html: [
       "<b>💬 Контакты</b>",
+      "<i>Ответим на вопросы и подскажем, с чего начать.</i>",
       "",
-      `✈️ Telegram: <a href="${contacts.telegramUrl}">@${esc(contacts.telegramUsername)}</a>`,
-      `📞 Телефон: ${esc(contacts.phone)}`,
+      `✈️ Telegram — <a href="${contacts.telegramUrl}">@${esc(contacts.telegramUsername)}</a>`,
+      `📞 Телефон — ${esc(contacts.phone)}`,
+      `🌐 Сайт — <a href="${STUDIO_SITE}">${esc(STUDIO_HOST)}</a>`,
       "",
-      "Или оставьте заявку здесь — менеджер сам свяжется с вами.",
+      "<blockquote>Или оставьте заявку прямо здесь — менеджер сам свяжется с вами.</blockquote>",
     ].join("\n"),
-    keyboard: [[link("✈️ Написать в Telegram", contacts.telegramUrl)], [btn("📝 Оставить заявку", "m:new")], [BACK]],
+    keyboard: [[link("✈️ Написать в Telegram", contacts.telegramUrl, "primary")], [btn("📝 Оставить заявку", "m:new")], [BACK]],
   };
 }
 
@@ -220,13 +231,17 @@ async function myScreen(user: TgUser): Promise<Screen> {
   const leads = await clientLeads(user.id);
   if (leads.length === 0) {
     return {
-      html: "<b>📋 Мои заявки</b>\n\nПока заявок нет. Оставьте первую — это займёт минуту.",
-      keyboard: [[btn("📝 Оставить заявку", "m:new")], [BACK]],
+      html: "<b>📋 Мои заявки</b>\n\nПока заявок нет. Оставьте первую — это займёт минуту ⏱",
+      keyboard: [[NEW_LEAD], [BACK]],
     };
   }
   return {
-    html: ["<b>📋 Мои заявки</b>", "", ...leads.slice(0, 10).map((lead) => leadLine(lead)), "", "Об изменениях статуса я напишу сюда."].join("\n\n").replace(/\n{3,}/g, "\n\n"),
-    keyboard: [[btn("📝 Новая заявка", "m:new")], [BACK]],
+    html: [
+      "<b>📋 Мои заявки</b>",
+      ...leads.slice(0, 10).map((lead) => `<blockquote>${leadLine(lead)}</blockquote>`),
+      "🔔 Об изменениях статуса я напишу сюда.",
+    ].join("\n\n"),
+    keyboard: [[btn("📝 Новая заявка", "m:new", "primary")], [BACK]],
   };
 }
 
@@ -292,7 +307,11 @@ function serviceKeyboard(): InlineButton[][] {
   return [[buttons[0]], [buttons[1]], [buttons[2], buttons[3]], [CANCEL]];
 }
 
-const STEP_SERVICE = "📝 <b>Новая заявка</b> · шаг 1 из 4\n\nЧто нужно сделать?";
+/** Form header with a progress bar: ▰▰▱▱ шаг 2 из 4. */
+const stepHead = (step: number) => `📝 <b>Новая заявка</b>\n${"▰".repeat(step)}${"▱".repeat(4 - step)}  <i>шаг ${step} из 4</i>`;
+const serviceLine = (draft: Draft) => `${SERVICE_EMOJI[draft.service ?? "other"]} ${SERVICE_LABELS[draft.service ?? "other"]}`;
+
+const STEP_SERVICE = `${stepHead(1)}\n\n<b>Что нужно сделать?</b>`;
 
 async function startForm(chatId: number, user: TgUser, message?: TgMessage) {
   await saveDraft(user.id, { step: "service" });
@@ -302,25 +321,19 @@ async function startForm(chatId: number, user: TgUser, message?: TgMessage) {
 }
 
 async function askName(chatId: number, user: TgUser, draft: Draft, message?: TgMessage) {
-  const html = [
-    "📝 <b>Новая заявка</b> · шаг 2 из 4",
-    "",
-    `${SERVICE_EMOJI[draft.service ?? "other"]} ${SERVICE_LABELS[draft.service ?? "other"]}`,
-    "",
-    "Как к вам обращаться? Напишите имя или нажмите кнопку.",
-  ].join("\n");
-  const keyboard = [[btn(`✓ ${fullName(user).slice(0, 40)}`, "w:name")], [CANCEL]];
+  const html = [stepHead(2), "", `✓ ${serviceLine(draft)}`, "", "<b>Как к вам обращаться?</b>", "Напишите имя или нажмите кнопку."].join("\n");
+  const keyboard = [[btn(`👤 ${fullName(user).slice(0, 40)}`, "w:name", "primary")], [CANCEL]];
   if (message) await editMessage(chatId, message.message_id, html, { reply_markup: inline(keyboard) });
   else await sendMessage(chatId, html, { reply_markup: inline(keyboard) });
 }
 
 async function askContact(chatId: number, user: TgUser) {
-  const rows: { text: string; request_contact?: boolean }[][] = [[{ text: "📱 Поделиться номером", request_contact: true }]];
+  const rows: ReplyButton[][] = [[{ text: "📱 Поделиться номером", request_contact: true, style: "primary" }]];
   if (user.username) rows.push([{ text: `✈️ Пишите в Telegram: @${user.username}` }]);
   rows.push([{ text: CANCEL_TEXT }]);
   await sendMessage(
     chatId,
-    "📝 <b>Новая заявка</b> · шаг 3 из 4\n\nКак с вами связаться? Нажмите кнопку внизу или отправьте телефон, @username или e-mail.",
+    `${stepHead(3)}\n\n<b>Как с вами связаться?</b>\nНажмите кнопку внизу или отправьте телефон, @username или e-mail.`,
     { reply_markup: { keyboard: rows, resize_keyboard: true, one_time_keyboard: true, input_field_placeholder: "+7 900 000-00-00" } },
   );
 }
@@ -330,7 +343,7 @@ async function askMessage(chatId: number, contact: string) {
   await sendMessage(chatId, `✓ Контакт: ${contactHtml(contact)}`, { reply_markup: { remove_keyboard: true } });
   await sendMessage(
     chatId,
-    "📝 <b>Новая заявка</b> · шаг 4 из 4\n\nРасскажите пару слов о бизнесе и задаче. Например: «Небольшой салон, нужна онлайн-запись».",
+    `${stepHead(4)}\n\n<b>Расскажите пару слов о бизнесе и задаче</b>\n<i>Например: «Небольшой салон, нужна онлайн-запись».</i>`,
     { reply_markup: inline([[btn("Пропустить →", "w:skip")], [CANCEL]]) },
   );
 }
@@ -338,17 +351,16 @@ async function askMessage(chatId: number, contact: string) {
 function summary(draft: Draft) {
   return [
     "📝 <b>Проверьте заявку</b>",
+    "▰▰▰▰  <i>всё заполнено</i>",
     "",
-    `${SERVICE_EMOJI[draft.service ?? "other"]} ${SERVICE_LABELS[draft.service ?? "other"]}`,
-    `👤 ${esc(draft.name ?? "")}`,
-    `📞 ${contactHtml(draft.contact ?? "")}`,
-    ...(draft.message ? ["", `<blockquote>${esc(draft.message)}</blockquote>`] : []),
+    `<blockquote>${serviceLine(draft)}\n👤 ${esc(draft.name ?? "")}\n📞 ${contactHtml(draft.contact ?? "")}</blockquote>`,
+    ...(draft.message ? [`<blockquote>💬 ${esc(draft.message)}</blockquote>`] : []),
     "",
     "Всё верно?",
   ].join("\n");
 }
 
-const CONFIRM_KEYBOARD = inline([[btn("✅ Отправить заявку", "w:send")], [btn("✏️ Заново", "w:restart"), CANCEL]]);
+const CONFIRM_KEYBOARD = inline([[btn("✅ Отправить заявку", "w:send", "success")], [btn("✏️ Заново", "w:restart"), CANCEL]]);
 
 async function showConfirm(chatId: number, draft: Draft, message?: TgMessage) {
   if (message) await editMessage(chatId, message.message_id, summary(draft), { reply_markup: CONFIRM_KEYBOARD });
@@ -367,8 +379,7 @@ async function submitForm(chatId: number, user: TgUser, message: TgMessage | und
     const html = [
       `🎉 <b>Заявка ${leadNumber(lead.id)} принята!</b>`,
       "",
-      "Менеджер свяжется с вами в течение рабочего дня.",
-      "Когда статус заявки изменится, я напишу сюда.",
+      "<blockquote>Менеджер свяжется с вами в течение рабочего дня.\n🔔 Когда статус заявки изменится, я напишу сюда.</blockquote>",
     ].join("\n");
     const reply_markup = inline([[btn("📋 Мои заявки", "m:my"), btn("🏠 Меню", "m:home")]]);
     if (message) await editMessage(chatId, message.message_id, html, { reply_markup });
@@ -507,8 +518,15 @@ async function handlePrivate(msg: TgMessage, user: TgUser) {
         return cancelForm(chatId, user);
       case "help":
         return showScreen(chatId, {
-          html: "<b>Что я умею</b>\n\n/new — оставить заявку\n/my — мои заявки\n/start — главное меню\n/cancel — отменить заполнение",
-          keyboard: [[btn("🏠 Меню", "m:home")]],
+          html: [
+            "<b>🤝 Что я умею</b>",
+            "",
+            "<blockquote>/new — оставить заявку",
+            "/my — мои заявки",
+            "/start — главное меню",
+            "/cancel — отменить заполнение</blockquote>",
+          ].join("\n"),
+          keyboard: [[NEW_LEAD], [btn("🏠 Меню", "m:home")]],
         });
     }
   }
@@ -719,7 +737,7 @@ async function handleCallback(query: TgCallbackQuery) {
       draft.step = "contact";
       await saveDraft(user.id, draft);
       await answerCallback(query.id);
-      if (message) await editMessage(chatId, message.message_id, `📝 <b>Новая заявка</b> · шаг 2 из 4\n\n👤 ${esc(draft.name)}`);
+      if (message) await editMessage(chatId, message.message_id, `${stepHead(2)}\n\n✓ ${serviceLine(draft)}\n✓ 👤 ${esc(draft.name)}`);
       return askContact(chatId, user);
     }
 
