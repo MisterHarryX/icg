@@ -2,13 +2,18 @@ import "server-only";
 import { kvGet, kvIncr, kvMget, kvSadd, kvSet, kvSmembers, kvZadd, kvZrevrange } from "./kv";
 import type { Lead } from "./types";
 
-/** Redis layout (prefix icg:, like the rest of the site's data). */
+/**
+ * Redis layout (prefix icg:, like the rest of the site's data).
+ * v2: the list was started afresh in December 2026 because of spam. The old
+ * leads are still stored under the same keys without "v2". Numbers go on from
+ * the old ones, so buttons on old group cards can't touch a new lead.
+ */
 const K = {
   seq: "icg:leads:seq",
-  index: "icg:leads",
-  lead: (id: number) => `icg:lead:${id}`,
-  token: (token: string) => `icg:lead:token:${token}`,
-  client: (tgId: number) => `icg:tg:client:${tgId}`,
+  index: "icg:leads:v2",
+  lead: (id: number) => `icg:lead:v2:${id}`,
+  token: (token: string) => `icg:lead:v2:token:${token}`,
+  client: (tgId: number) => `icg:tg:client:v2:${tgId}`,
 };
 
 export async function nextLeadId() {

@@ -1,7 +1,7 @@
 import "server-only";
 import { buildContacts } from "@/lib/constants/contacts";
 import { getOverrides } from "@/lib/content/overrides";
-import { kvDel, kvGet, kvSadd, kvSet, kvSetNx } from "@/lib/leads/kv";
+import { kvDel, kvGet, kvSet, kvSetNx } from "@/lib/leads/kv";
 import {
   LeadNotFoundError,
   LeadValidationError,
@@ -45,7 +45,7 @@ import {
   type TgUpdate,
   type TgUser,
 } from "./api";
-import { USERS_KEY, captchaGate, checkCaptcha, isHuman } from "./captcha";
+import { BLOCKED_TEXT, CAPTCHA_ENABLED, REFRESH, answerCaptcha, askCaptcha, dropCaptcha, entryGate, isHuman } from "./captcha";
 import { contactHtml, leadLine } from "./cards";
 import { PROJECTS, STUDIO_SITE, projectHost, type Project } from "./projects";
 import { consumeBindCode, getGroup, isManagersChat, setGroup } from "./settings";
@@ -62,7 +62,7 @@ const BANNER_URL = process.env.TELEGRAM_BANNER_URL || (SERVER_URL.startsWith("ht
 // --- Request form state (per user, 1 hour) -------------------------------------------
 
 type Draft = {
-  step: "service" | "name" | "contact" | "message" | "confirm";
+  step: "service" | "name" | "contact" | "message" | "confirm" | "captcha";
   service?: LeadService;
   name?: string;
   contact?: string;
@@ -394,10 +394,22 @@ async function submitForm(chatId: number, user: TgUser, message: TgMessage | und
   }
 }
 
+/** Every request needs its own captcha; the draft waits in the "captcha" step. */
+async function askLeadCaptcha(chatId: number, user: TgUser, draft: Draft) {
+  await saveDraft(user.id, { ...draft, step: "captcha" });
+  if (await askCaptcha(chatId, user.id, "lead")) return;
+  // Blocked: the filled-in request can be sent later with the same button.
+  await saveDraft(user.id, { ...draft, step: "confirm" });
+  await sendMessage(chatId, `${BLOCKED_TEXT}\n\nЗаявка сохранена на час — потом нажмите «Отправить заявку» ещё раз.`);
+}
+
 async function cancelForm(chatId: number, user: TgUser, message?: TgMessage) {
+  const draft = await getDraft(user.id);
+  if (draft?.step === "captcha") await dropCaptcha(chatId, user.id);
   await clearDraft(user.id);
   const html = "Заявка отменена. Если передумаете — она всегда в меню.";
-  if (message) await editMessage(chatId, message.message_id, html, { reply_markup: inline([[btn("🏠 Меню", "m:home")]]) });
+  // "Отмена" under the captcha picture: that message is gone by now.
+  if (message && !message.photo) await editMessage(chatId, message.message_id, html, { reply_markup: inline([[btn("🏠 Меню", "m:home")]]) });
   else {
     await sendMessage(chatId, html, { reply_markup: { remove_keyboard: true } });
     await sendHome(chatId, user);
@@ -464,6 +476,13 @@ async function formInput(msg: TgMessage, user: TgUser): Promise<boolean> {
     case "confirm":
       await sendMessage(chatId, "Нажмите «Отправить заявку» выше 👆 или «Заново», чтобы изменить данные.");
       return true;
+
+    case "captcha": {
+      const result = await answerCaptcha(chatId, user.id, "lead", text);
+      if (result.status === "passed") await submitForm(chatId, user, undefined, draft);
+      else if (result.status === "blocked") await saveDraft(user.id, { ...draft, step: "confirm" });
+      return true;
+    }
   }
 }
 
@@ -502,9 +521,12 @@ async function handlePrivate(msg: TgMessage, user: TgUser) {
   const chatId = msg.chat.id;
   const command = msg.text ? parseCommand(msg.text, await botUsername()) : null;
 
-  // New people pass the "not a robot" check first; /start's payload is kept for after it.
-  if (!(await isHuman(user.id))) return captchaGate(chatId, user.id, command?.name === "start" ? command.args : null);
-  await kvSadd(USERS_KEY, String(user.id)).catch(() => {});
+  // Everyone passes the "not a robot" check first; /start's payload is kept for after it.
+  if (!(await isHuman(user.id))) {
+    const result = await entryGate(chatId, user.id, msg.text ?? "", command?.name === "start" ? command.args : null);
+    if (result.status === "passed") await handleStart(chatId, user, result.payload);
+    return;
+  }
 
   if (command) {
     switch (command.name) {
@@ -670,15 +692,17 @@ async function handleCallback(query: TgCallbackQuery) {
 
   if (message?.chat.type !== "private") return answerCallback(query.id);
 
-  // "Not a robot" check.
-  if (data.startsWith("c:")) {
-    const passed = await checkCaptcha(query);
-    if (passed) await handleStart(chatId, user, passed.payload);
-    return;
-  }
+  // "Not a robot" check: any button brings a new picture until the person gets in.
   if (!(await isHuman(user.id))) {
-    await answerCallback(query.id, "Сначала пройдите проверку");
-    return captchaGate(chatId, user.id, "");
+    const asked = await askCaptcha(chatId, user.id, "enter");
+    return answerCallback(query.id, asked ? "Пройдите проверку" : BLOCKED_TEXT, !asked);
+  }
+  if (data.startsWith("c:")) {
+    const draft = await getDraft(user.id);
+    if (data !== REFRESH || draft?.step !== "captcha") return answerCallback(query.id, "Эта проверка уже не нужна");
+    const asked = await askCaptcha(chatId, user.id, "lead");
+    if (!asked) await saveDraft(user.id, { ...draft, step: "confirm" });
+    return answerCallback(query.id, asked ? undefined : BLOCKED_TEXT, !asked);
   }
 
   // Menu screens.
@@ -750,8 +774,12 @@ async function handleCallback(query: TgCallbackQuery) {
     }
 
     if (action === "send" && draft.step === "confirm") {
-      await answerCallback(query.id, "Отправляем…");
-      return submitForm(chatId, user, message, draft);
+      if (!CAPTCHA_ENABLED) {
+        await answerCallback(query.id, "Отправляем…");
+        return submitForm(chatId, user, message, draft);
+      }
+      await answerCallback(query.id);
+      return askLeadCaptcha(chatId, user, draft);
     }
 
     return answerCallback(query.id, "Эта кнопка уже не активна");

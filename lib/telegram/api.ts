@@ -77,6 +77,10 @@ export async function tg<T = unknown>(method: string, params: Record<string, unk
     // Read-only calls may be cached so static pages stay static; everything else goes straight through.
     ...(cacheFor ? { next: { revalidate: cacheFor } } : { cache: "no-store" as const }),
   });
+  return readResult<T>(method, response);
+}
+
+async function readResult<T>(method: string, response: Response): Promise<T> {
   const data = (await response.json().catch(() => ({ ok: false, error_code: response.status, description: "bad response" }))) as {
     ok: boolean;
     result?: T;
@@ -111,6 +115,19 @@ export function sendMessage(chatId: number, html: string, options: SendOptions =
 
 export function sendPhoto(chatId: number, photo: string, captionHtml: string, options: SendOptions = {}) {
   return tg<TgMessage>("sendPhoto", { chat_id: chatId, photo, caption: captionHtml, parse_mode: "HTML", reply_markup: options.reply_markup });
+}
+
+/** Uploads a picture made on the fly (it gets no public address). */
+export async function sendPhotoFile(chatId: number, png: Blob, captionHtml: string, options: SendOptions = {}) {
+  if (!botConfigured) throw new Error("TELEGRAM_BOT_TOKEN не задан");
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  form.set("photo", png, "captcha.png");
+  form.set("caption", captionHtml);
+  form.set("parse_mode", "HTML");
+  if (options.reply_markup) form.set("reply_markup", JSON.stringify(options.reply_markup));
+  const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendPhoto`, { method: "POST", body: form, cache: "no-store" });
+  return readResult<TgMessage>("sendPhoto", response);
 }
 
 /** Edits a text message; "message is not modified" is not an error. */
